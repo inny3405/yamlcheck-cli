@@ -1,0 +1,9 @@
+{
+  "rules": {
+    "tabs": true,
+    "trailing_whitespace": true,
+    "indent_multiple": 2,
+    "duplicate_keys": true,
+    "final_newline": true
+  }
+}

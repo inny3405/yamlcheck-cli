@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# yamlcheck - structural lint for every YAML file in a repository.
+set -u
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+
+# shellcheck source=lib/checks.sh
+. "$REPO_ROOT/lib/checks.sh"
+
+CONFIG_FILE="$REPO_ROOT/config/yamlcheck.json"
+OUTPUT_MODE="text"
+QUIET=0
+TARGETS=()
+
+usage() {
+  cat <<'USAGE'
+yamlcheck - lint every YAML file in the repository
+
+usage: bin/yamlcheck [options] [path ...]
+
+  --config FILE   read rule switches from FILE
+  --json          print one JSON object instead of text lines
+  --quiet, -q     drop the summary line on stderr
+  --help, -h      print this message
+
+exit codes: 0 clean, 1 findings, 2 bad usage or unreadable target
+USAGE
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --config)
+      if [ "$#" -lt 2 ]; then
+        printf 'yamlcheck: --config needs a value\n' >&2
+        exit 2
+      fi
+      CONFIG_FILE="$2"
+      shift 2
+      ;;
+    --json)
+      OUTPUT_MODE="json"
+      shift
+      ;;
+    --quiet|-q)
+      QUIET=1
+      shift
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      while [ "$#" -gt 0 ]; do
+        TARGETS+=("$1")
+        shift
+      done
+      ;;
+    -*)
+      printf 'yamlcheck: unknown option %s\n' "$1" >&2
+      exit 2
+      ;;
+    *)
+      TARGETS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+yc_read_config "$CONFIG_FILE"
+
+FILES=()
+if [ "${#TARGETS[@]}" -eq 0 ]; then
+  while IFS= read -r found; do
+    FILES+=("$found")
+  done < <(find "$REPO_ROOT" -type f \( -name '*.yml' -o -name '*.yaml' \) -not -path '*/.git/*' -not -path '*/vendor/*' -not -path '*/node_modules/*' | sort)
+else
+  for target in "${TARGETS[@]}"; do
+    if [ -d "$target" ]; then
+      while IFS= read -r found; do
+        FILES+=("$found")
+      done < <(find "$target" -type f \( -name '*.yml' -o -name '*.yaml' \) | sort)
+    elif [ -f "$target" ]; then
+      FILES+=("$target")
+    else
+      printf 'yamlcheck: cannot read %s\n' "$target" >&2
+      exit 2
+    fi
+  done
+fi
+
+FINDINGS=$(mktemp "${TMPDIR:-/tmp}/yamlcheck.XXXXXX")
+trap 'rm -f "$FINDINGS"' EXIT INT TERM
+
+if [ "${#FILES[@]}" -gt 0 ]; then
+  for file in "${FILES[@]}"; do
+    yc_run_rules "$file" >> "$FINDINGS"
+  done
+fi
+
+ISSUES=0
+if [ -s "$FINDINGS" ]; then
+  ISSUES=$(wc -l < "$FINDINGS" | tr -d ' ')
+fi
+
+if [ "$OUTPUT_MODE" = "json" ]; then
+  printf '{"files":%d,"issues":%d,"findings":[' "${#FILES[@]}" "$ISSUES"
+  first=1
+  while IFS=$'\t' read -r f l rule msg; do
+    if [ "$first" -eq 0 ]; then
+      printf ','
+    fi
+    first=0
+    printf '{"file":"%s","line":%s,"rule":"%s","message":"%s"}' "$(yc_json_escape "${f#"$REPO_ROOT"/}")" "$l" "$(yc_json_escape "$rule")" "$(yc_json_escape "$msg")"
+  done < "$FINDINGS"
+  printf ']}\n'
+else
+  while IFS=$'\t' read -r f l rule msg; do
+    printf '%s:%s: %s [%s]\n' "${f#"$REPO_ROOT"/}" "$l" "$msg" "$rule"
+  done < "$FINDINGS"
+fi
+
+if [ "$QUIET" -eq 0 ] && [ "$OUTPUT_MODE" = "text" ]; then
+  printf 'yamlcheck: %d file(s), %d finding(s)\n' "${#FILES[@]}" "$ISSUES" >&2
+fi
+
+if [ "$ISSUES" -gt 0 ]; then
+  exit 1
+fi
+exit 0
