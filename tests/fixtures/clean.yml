@@ -1,0 +1,13 @@
+# Fixture used by tests/run_tests.sh. Every rule should pass.
+service:
+  name: yamlcheck
+  port: 8080
+  features:
+    - reject-tabs
+    - reject-trailing-space
+  endpoints:
+    health: /healthz
+    metrics: /metrics
+logging:
+  level: info
+  sink: stdout
