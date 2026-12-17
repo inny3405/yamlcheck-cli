@@ -65,6 +65,26 @@ else
   report 1 "missing target exits 2"
 fi
 
+# 6. a key that repeats at the same indent is reported
+printf 'service:\n  name: one\n  name: two\n' > "$WORK/dup.yml"
+"$CHECK" --quiet "$WORK/dup.yml" > "$WORK/dup.txt" 2>&1
+status=$?
+if [ "$status" -eq 1 ] && grep -q 'repeats at indent' "$WORK/dup.txt"; then
+  report 0 "duplicate keys are reported"
+else
+  report 1 "duplicate keys are reported"
+fi
+
+# 7. a file without a trailing newline is reported
+printf 'a: 1' > "$WORK/nonl.yml"
+"$CHECK" --quiet "$WORK/nonl.yml" > "$WORK/nonl.txt" 2>&1
+status=$?
+if [ "$status" -eq 1 ] && grep -q 'does not end with a newline' "$WORK/nonl.txt"; then
+  report 0 "missing final newline is reported"
+else
+  report 1 "missing final newline is reported"
+fi
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then
   exit 1
